@@ -7,6 +7,9 @@
 #include <gtest/gtest.h>
 #define BOOST_FILESYSTEM_VERSION 3
 #include <boost/filesystem.hpp>
+#include <algorithm>
+#include <fstream>
+#include <vector>
 
 using n88::tuplet;
 
@@ -137,6 +140,59 @@ const char* TEST_GAUSS_LOG =
 // Create a test fixture class.
 class AimIOTests : public ::testing::Test
 {};
+
+void WriteInt32LE (std::vector<char>& buffer, size_t offset, int value)
+{
+  buffer[offset] = static_cast<char>(value & 0xff);
+  buffer[offset+1] = static_cast<char>((value >> 8) & 0xff);
+  buffer[offset+2] = static_cast<char>((value >> 16) & 0xff);
+  buffer[offset+3] = static_cast<char>((value >> 24) & 0xff);
+}
+
+void WriteInt16LE (std::ofstream& out, short value)
+{
+  char bytes[2] = {
+    static_cast<char>(value & 0xff),
+    static_cast<char>((value >> 8) & 0xff)
+  };
+  out.write (bytes, 2);
+}
+
+void WriteTinyIsqWithImageByteCount (const boost::filesystem::path& filename)
+{
+  const int dim_x = 17;
+  const int dim_y = 16;
+  const int dim_z = 1;
+  const int image_bytes = dim_x * dim_y * dim_z * sizeof(short);
+
+  std::vector<char> header (512, 0);
+  const char* version = "CTDATA-HEADER_V1";
+  std::copy (version, version + 16, header.begin());
+
+  WriteInt32LE (header, 16, 3);              // data_type: ISQ
+  WriteInt32LE (header, 20, image_bytes);    // payload byte count, not total file size
+  WriteInt32LE (header, 24, 2);              // nr_of_blocks
+  WriteInt32LE (header, 44, dim_x);
+  WriteInt32LE (header, 48, dim_y);
+  WriteInt32LE (header, 52, dim_z);
+  WriteInt32LE (header, 56, dim_x * 100);
+  WriteInt32LE (header, 60, dim_y * 100);
+  WriteInt32LE (header, 64, dim_z * 100);
+  WriteInt32LE (header, 80, 0);
+  WriteInt32LE (header, 84, 317);
+  WriteInt32LE (header, 88, 4096);
+  WriteInt32LE (header, 508, 0);             // data starts after the 512-byte header
+
+  std::ofstream out (filename.string().c_str(), std::ios::binary);
+  out.write (&header[0], header.size());
+  for (int i=0; i<dim_x*dim_y*dim_z; ++i)
+  {
+    // Original AimIO used nr_of_bytes - data_offset, so it read only the
+    // first 16 voxels from this file. The sentinel at voxel 16 proves the
+    // full image payload is read.
+    WriteInt16LE (out, i == 16 ? 317 : 0);
+  }
+}
 
 // --------------------------------------------------------------------
 // test implementations
@@ -937,6 +993,29 @@ TEST_F (AimIOTests, ReadImage_ISQ)
     ASSERT_EQ (last[i], data[N-20+i]);
   }
   
+}
+
+TEST_F (AimIOTests, ReadImage_ISQ_NrOfBytesAsImageByteCount)
+{
+  boost::filesystem::path filename = boost::filesystem::path(test_dir) / "test_image_byte_count.isq";
+  WriteTinyIsqWithImageByteCount (filename);
+
+  AimIO::IsqFile reader;
+  reader.filename = filename.string();
+  reader.ReadImageInfo();
+
+  ASSERT_EQ (3, reader.data_type);
+  ASSERT_EQ ((tuplet<3,int>(17,16,1)), reader.dimensions_p);
+  ASSERT_EQ (544, reader.nr_of_bytes);
+  ASSERT_EQ (512, reader.data_offset);
+  ASSERT_EQ (AimIO::IsqFile::ISQFILE_TYPE_SHORT, reader.buffer_type);
+
+  size_t N = long_product(reader.dimensions_p);
+  std::vector<short> data (N);
+  reader.ReadImageData (data.data(), N);
+
+  ASSERT_EQ (317, data[16]);
+  ASSERT_EQ (0, data[N-1]);
 }
 
 // --------------------------------------------------------------------

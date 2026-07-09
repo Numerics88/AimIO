@@ -162,9 +162,13 @@ void IsqFile::ReadBlockList (std::ifstream& f)
   
   // The number of empty 512 data blocks is defined in the header block at offset 508.
   this->block_list[1].offset = 512 * (1 + little_to_native(*(reinterpret_cast<boost::int32_t*>(&(buffer[0]) + 508))));
-  // ISQ data size is equal to nr_of_bytes defined in header block at offset 20 minus 
-  // the offset number of bytes to the start of ISQ data (equivalent to dimx*dimy*dimz*size) 
-  this->block_list[1].size = little_to_native(*(reinterpret_cast<boost::int32_t*>(&(buffer[0]) + 20))) - this->block_list[1].offset;
+
+  // ISQ files store uncompressed signed 16-bit voxels. Some files store
+  // nr_of_bytes as total bytes, while others store image-data bytes only.
+  boost::int32_t dim_x = little_to_native(*(reinterpret_cast<boost::int32_t*>(&(buffer[0]) + 44)));
+  boost::int32_t dim_y = little_to_native(*(reinterpret_cast<boost::int32_t*>(&(buffer[0]) + 48)));
+  boost::int32_t dim_z = little_to_native(*(reinterpret_cast<boost::int32_t*>(&(buffer[0]) + 52)));
+  this->block_list[1].size = static_cast<size_t>(dim_x) * dim_y * dim_z * sizeof(short);
   
 }
 
