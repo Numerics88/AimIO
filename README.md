@@ -1,6 +1,6 @@
 # AimIO
 
-AimIO is a simple C++ class for reading and writing Scanco AIM image files and reading Scanco ISQ image files (cannot write ISQ).
+AimIO is a simple C++ class for reading and writing Scanco AIM image files and reading Scanco ISQ and RAD image files (cannot write ISQ or RAD).
 
 [![Conda Build And Publish](https://github.com/Numerics88/AimIO/actions/workflows/build-publish-anaconda.yml/badge.svg?branch=master)](https://github.com/Numerics88/AimIO/actions/workflows/build-publish-anaconda.yml)
 [![Anaconda-Server Badge](https://anaconda.org/numerics88/aimio/badges/version.svg)](https://anaconda.org/numerics88/aimio)
@@ -15,7 +15,7 @@ AimIO requires the following:
   * n88util
   * Google test: https://github.com/google/googletest
 
-To use AimIO, it is sufficient to just include the files AimIO.cxx, IsqIO.cxx
+To use AimIO, it is sufficient to just include the files AimIO.cxx, IsqIO.cxx, RadIO.cxx, DateTime.cxx
 and Compression.cxx in your project. Compiling it as a library is possible too.
 
 To build and run the tests with cmake, on linux or OS X, something like the
@@ -135,6 +135,42 @@ reader.ReadImageData (image_data.data(), size);
 For more details, refer to the header file IsqIO.h .
 
 For a complete working example, have a look at the test code in tests/AimIOTests.cxx .
+
+### Reading a RAD file
+
+Include `AimIO/RadIO.h` to read a native type-9 CTDATA-HEADER_V1 scout.
+The data type is short; pixels are returned unchanged, with x varying fastest.
+
+```C++
+// Read header.
+AimIO::RadFile reader ("myfile.rad");
+reader.ReadImageInfo();
+
+// Examine some header values.
+std::cout << "The dimensions are " << reader.dimensions_p << "\n";
+std::cout << "The reference line [um] is " << reader.reference_line_um << "\n";
+
+// Read the image data.
+size_t size = long_product (reader.dimensions_p);
+std::vector<short> image_data (size);
+reader.ReadImageData (image_data.data(), size);
+```
+
+Unlike ISQ, RAD physical extents are stored in nanometers (`dimensions_nm`).
+`spacing` is in micrometers per pixel, as in IsqFile; z is 1 for the single
+radiograph plane, not a measured slice thickness. `reference_line_um`,
+`z_position_um`, `start_position_um` and `end_position_um` retain scanner positions
+in micrometers. They do not define an image origin or registration to a CT volume.
+No reference-line overlay, rescaling, fitting or SCV conversion is performed.
+
+The reader skips optional header blocks and reads only the declared pixels,
+ignoring trailing bytes (including block padding). Other RAD layouts are not
+supported. The RAD tests in tests/AimIOTests.cxx generate small synthetic files;
+no private scans or additional test-data downloads are required for those tests.
+
+Header interpretation follows vtk-dicom's `vtkScancoCTReader` and
+`walle-lab/aimio-py`, `py_aimio/rad.py` at revision
+`47d3c031fe32879061331bcd5219558be512d5e6`.
 
 ## Limitations
 
