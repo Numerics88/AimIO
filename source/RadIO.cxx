@@ -211,7 +211,7 @@ void RadFile::ReadHeader (std::ifstream& f)
     int minute=0;
     int second=0;
     int millis=0;
-    AimIO::DecodeDate(this->creation_date[0],this->creation_date[1],year,month,day,hour,minute,second,millis);
+    AimIO::DecodeDate(native_to_little(this->creation_date[0]),native_to_little(this->creation_date[1]),year,month,day,hour,minute,second,millis);
     AimIO::FormatDateTime(this->creation_date_string,year,month,day,hour,minute,second,millis);
   }
 
