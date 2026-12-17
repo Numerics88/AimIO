@@ -3,6 +3,9 @@
 
 #include "AimIO/AimIO.h"
 #include "AimIO/IsqIO.h"
+#include "AimIO/RadIO.h"
+#include <boost/endian/arithmetic.hpp>
+#include <cstring>
 
 #include <gtest/gtest.h>
 #define BOOST_FILESYSTEM_VERSION 3
@@ -937,6 +940,154 @@ TEST_F (AimIOTests, ReadImage_ISQ)
     ASSERT_EQ (last[i], data[N-20+i]);
   }
   
+}
+
+TEST_F (AimIOTests, ReadImage_RAD)
+{
+  // Synthetic scout: no private scan is required by this test.
+  const char* filename = "test_rad.rad";
+  boost::endian::little_int32_t header[256] = {};
+  std::memcpy (header, "CTDATA-HEADER_V1", 16);
+  header[4] = 9;
+  header[5] = 1536;
+  header[6] = 3;
+  header[7] = 1;
+  header[8] = 2;
+  header[11] = 3;
+  header[12] = 2;
+  header[13] = 1;
+  header[14] = 180003;
+  header[15] = 140006;
+  header[17] = 3;
+  header[18] = -32768;
+  header[19] = 32767;
+  header[20] = 4096;
+  std::memcpy ((char*)header + 84, "Synthetic RAD", 14);
+  header[31] = 125000;
+  header[33] = 10000;
+  header[34] = 68000;
+  header[35] = 1470;
+  header[36] = 123456;
+  header[37] = 120000;
+  header[38] = 130000;
+  header[127] = 1;
+  boost::endian::little_int16_t pixels[256] = {-32768,-1,0,1,256,32767};
+  std::ofstream f (filename, std::ios_base::out | std::ios_base::binary);
+  f.write ((char*)header, sizeof(header));
+  f.write ((char*)pixels, sizeof(pixels));
+  f.close();
+  ASSERT_TRUE (f.good());
+
+  AimIO::RadFile reader;
+  reader.filename = filename;
+  reader.ReadImageInfo();
+
+  ASSERT_EQ (AimIO::RADFILE_VERSION_1, reader.version);
+  ASSERT_EQ (9, reader.data_type);
+  ASSERT_EQ (1, reader.patient_index);
+  ASSERT_EQ (3, reader.index_measurement);
+  ASSERT_EQ (1024, reader.data_offset);
+  ASSERT_EQ ((tuplet<3,int>(3,2,1)), reader.dimensions_p);
+  ASSERT_EQ ((tuplet<3,int>(180003,140006,0)), reader.dimensions_nm);
+  ASSERT_EQ ((tuplet<3,int>(0,0,0)), reader.offset);
+  ASSERT_EQ (1536, reader.nr_of_bytes);
+  ASSERT_EQ (3, reader.nr_of_blocks);
+  ASSERT_EQ (2, reader.scanner_id);
+  ASSERT_NEAR (60.001, reader.spacing[0], 1E-5);
+  ASSERT_NEAR (70.003, reader.spacing[1], 1E-5);
+  ASSERT_EQ (1.0, reader.spacing[2]);
+  ASSERT_EQ (-32768, reader.min_data_value);
+  ASSERT_EQ (32767, reader.max_data_value);
+  ASSERT_EQ (4096, reader.mu_scaling);
+  ASSERT_EQ (125000, reader.z_position_um);
+  ASSERT_EQ (10000, reader.sampletime_us);
+  ASSERT_EQ (123456, reader.reference_line_um);
+  ASSERT_EQ (120000, reader.start_position_um);
+  ASSERT_EQ (130000, reader.end_position_um);
+  ASSERT_EQ (68000, reader.energy);
+  ASSERT_EQ (1470, reader.intensity);
+  ASSERT_EQ (std::string("Synthetic RAD"), reader.name);
+  ASSERT_EQ (AimIO::RadFile::RADFILE_TYPE_SHORT, reader.buffer_type);
+
+  size_t N = long_product(reader.dimensions_p);
+  std::vector<short> data (N);
+  reader.ReadImageData (data.data(), N);
+
+  short expected[6] = {-32768,-1,0,1,256,32767};
+  for (size_t i=0; i<N; ++i)
+  {
+    ASSERT_EQ (expected[i], data[i]);
+  }
+
+  AimIO::RadFile reader2 (filename);
+  reader2.ReadImageInfo();
+  ASSERT_EQ (reader.reference_line_um, reader2.reference_line_um);
+  boost::filesystem::remove (filename);
+}
+
+TEST_F (AimIOTests, ReadImage_RAD_InvalidHeader)
+{
+  const char* filename = "test_rad_invalid.rad";
+  // Bad magic, file type, dimensions, physical extents and data offsets.
+  int word[9] = {0,4,11,12,13,14,16,127,127};
+  int value[9] = {0,3,0,-1,2,0,-1,-1,2147483647};
+  for (size_t i=0; i<9; ++i)
+  {
+    boost::endian::little_int32_t header[128] = {};
+    std::memcpy (header, "CTDATA-HEADER_V1", 16);
+    header[4] = 9;
+    header[11] = 1;
+    header[12] = 1;
+    header[13] = 1;
+    header[14] = 60000;
+    header[15] = 60000;
+    header[word[i]] = value[i];
+    std::ofstream f (filename, std::ios_base::out | std::ios_base::binary);
+    f.write ((char*)header, sizeof(header));
+    short pixel = 0;
+    f.write ((char*)&pixel, sizeof(pixel));
+    f.close();
+    ASSERT_TRUE (f.good());
+
+    AimIO::RadFile reader (filename);
+    EXPECT_THROW (reader.ReadImageInfo(), AimIO::AimIOException) << "Case " << i;
+  }
+  boost::filesystem::remove (filename);
+}
+
+TEST_F (AimIOTests, ReadImage_RAD_Truncated)
+{
+  const char* filename = "test_rad_truncated.rad";
+  boost::endian::little_int32_t header[128] = {};
+  std::memcpy (header, "CTDATA-HEADER_V1", 16);
+  header[4] = 9;
+  header[11] = 1;
+  header[12] = 1;
+  header[13] = 1;
+  header[14] = 60000;
+  header[15] = 60000;
+  boost::endian::little_int16_t pixel = -123;
+  std::ofstream f (filename, std::ios_base::out | std::ios_base::binary);
+  f.write ((char*)header, sizeof(header));
+  f.write ((char*)&pixel, sizeof(pixel));
+  f.close();
+  ASSERT_TRUE (f.good());
+
+  // A single pixel with no extra header or trailing padding.
+  AimIO::RadFile reader (filename);
+  reader.ReadImageInfo();
+  short data = 0;
+  reader.ReadImageData (&data, 1);
+  ASSERT_EQ (-123, data);
+  ASSERT_EQ (512, reader.data_offset);
+  EXPECT_THROW (reader.ReadImageData (&data, 2), AimIO::AimIOException);
+
+  boost::filesystem::resize_file (filename, 513);
+  EXPECT_THROW (reader.ReadImageInfo(), AimIO::AimIOException);
+  boost::filesystem::resize_file (filename, 511);
+  EXPECT_THROW (reader.ReadImageInfo(), std::ifstream::failure);
+  boost::filesystem::remove (filename);
+  EXPECT_THROW (reader.ReadImageInfo(), AimIO::AimIOException);
 }
 
 // --------------------------------------------------------------------
