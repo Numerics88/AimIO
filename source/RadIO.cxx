@@ -172,8 +172,10 @@ void RadFile::ReadHeader (std::ifstream& f)
     f.seekg (this->block_list[0].offset);
     f.read ((char*)&fd, sizeof(rad_data_type));
 
-    fd.name[40-1]='\0'; // ensures terminating character at end of string
-    this->name = fd.name;
+    size_t name_length = 0;
+    while (name_length < sizeof(fd.name) && fd.name[name_length] != '\0')
+      ++name_length;
+    this->name.assign (fd.name, name_length);
     this->creation_date[0] = fd.creation_date[0];
     this->creation_date[1] = fd.creation_date[1];
     this->dimensions_p = fd.dim_p;
