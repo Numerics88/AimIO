@@ -613,6 +613,14 @@ void AimFile::WriteAnyData
   f.write (&(header[0]), this->block_list[0].size);
   f.write (this->processing_log.c_str(), this->block_list[1].size);
   f.write (compressed_data.data(), this->block_list[2].size);
+
+  // Pad the end of the file to a 512-byte boundary for IPL compatibility.
+  std::streamoff remainder = std::streamoff(f.tellp()) % 512;
+  if (remainder)
+  {
+    char padding[512] = {0};
+    f.write (padding, 512 - remainder);
+  }
 }
 
 

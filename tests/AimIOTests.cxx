@@ -144,6 +144,68 @@ class AimIOTests : public ::testing::Test
 // --------------------------------------------------------------------
 // test implementations
 
+TEST_F (AimIOTests, WriteImage_Padding)
+{
+  AimIO::aim_version_t versions[2] = {AimIO::AIMFILE_VERSION_20, AimIO::AIMFILE_VERSION_30};
+  for (int v=0; v<2; ++v)
+  {
+    AimIO::AimFile writer;
+    writer.filename = "test_padding.aim";
+    writer.version = versions[v];
+    writer.aim_type = AimIO::AIMFILE_TYPE_D1Tchar;
+    writer.position = tuplet<3,int>(3,4,5);
+    writer.dimensions = tuplet<3,int>(8,4,2);
+    writer.element_size = tuplet<3,float>(0.125,0.125,0.125);
+    writer.processing_log = "Padding test\n";
+    size_t N = long_product(writer.dimensions);
+    std::vector<char> data (N);
+    for (size_t i=0; i<N; ++i)
+    {
+      data[i] = i;
+    }
+
+    // Check an unaligned file, then an exactly aligned file.
+    for (int aligned=0; aligned<2; ++aligned)
+    {
+      writer.WriteImageData (data.data());
+      AimIO::AimFile reader;
+      reader.filename = writer.filename;
+      reader.ReadImageInfo();
+      ASSERT_EQ (writer.version, reader.version);
+      ASSERT_EQ (writer.aim_type, reader.aim_type);
+      ASSERT_EQ (writer.position, reader.position);
+      ASSERT_EQ (writer.dimensions, reader.dimensions);
+      ASSERT_EQ (writer.offset, reader.offset);
+      ASSERT_EQ (writer.element_size, reader.element_size);
+      ASSERT_EQ (writer.processing_log, reader.processing_log);
+      std::vector<char> data2 (N);
+      reader.ReadImageData (data2.data(), N);
+      ASSERT_EQ (data, data2);
+
+      size_t data_end = reader.byte_offset + N;
+      size_t padding = (512 - data_end % 512) % 512;
+      if (aligned)
+      {
+        ASSERT_EQ (0, padding);
+      }
+      else
+      {
+        ASSERT_NE (0, padding);
+      }
+      ASSERT_EQ (data_end + padding, boost::filesystem::file_size(writer.filename));
+      std::ifstream f (writer.filename.c_str(), std::ios_base::in | std::ios_base::binary);
+      f.seekg (data_end);
+      for (size_t i=0; i<padding; ++i)
+      {
+        ASSERT_EQ (0, f.get());
+      }
+      ASSERT_EQ (std::ifstream::traits_type::eof(), f.get());
+      writer.processing_log.append (padding, ' ');
+    }
+  }
+}
+
+
 TEST_F (AimIOTests, ReadImage_V2_bincmp)
 {
   boost::filesystem::path filename = boost::filesystem::path(test_dir) / "test_bincmp_v2.aim";
