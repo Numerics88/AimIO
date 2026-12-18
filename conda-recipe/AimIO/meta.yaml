@@ -11,13 +11,19 @@ build:
 requirements:
   build:
     - cmake >=3.30.3
-    - boost >=1.56
     - ninja
     - gtest
-    - n88util >=3.0
     - {{ compiler('cxx') }}
   host:
-    - boost >=1.56
+    - libboost-devel >=1.56
+    - n88util >=3.0
+  run:
+    - {{ pin_compatible('n88util', max_pin='x') }}
+
+test:
+  commands:
+    - aix --help
+    - ctheader --help
 
 about:
   home: https://github.com/Numerics88/AimIO

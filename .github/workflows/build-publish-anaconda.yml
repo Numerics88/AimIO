@@ -1,40 +1,123 @@
-# This workflow builds and publishes the conda package to the Numerics88 channel
-# using the openalea/action-build-publish-anaconda action.
-name: Conda Build And Publish on Release
+# This workflow builds AimIO and publishes release packages to the Numerics88 channel.
+name: Conda Build And Publish
 
 on:
     release:
         types: [published]
-    push:
-        branches: [master]
     workflow_dispatch:
+        inputs:
+            source_ref:
+                description: 'Source branch, tag, or commit (defaults to the selected workflow ref)'
+                type: string
+            runner:
+                description: 'Runner to verify'
+                type: choice
+                default: all
+                options: [all, macos-26, macos-15-intel, ubuntu-24.04, windows-2022]
+
+permissions:
+    contents: read
 
 jobs:
     build-and-publish:
-        name: Conda deployment
+        name: Conda (${{ matrix.os }})
         runs-on: ${{ matrix.os }}
+        defaults:
+            run:
+                shell: bash -el {0}
         strategy:
-          matrix:
-            # OS types: Windows x64, macOS 13 (last intel based runner), macOS latest (Apple silicon), and Ubuntu x64
-            # ------------------------------------------------------
-            os: ["macos-13", "macos-latest", "windows-latest", "ubuntu-latest"]
-            python-minor-version: [12]
+            fail-fast: false
+            matrix:
+                # Apple silicon, Intel macOS, Linux x64, and Windows x64.
+                os: ${{ fromJSON(inputs.runner && inputs.runner != 'all' && format('["{0}"]', inputs.runner) || '["macos-26", "macos-15-intel", "ubuntu-24.04", "windows-2022"]') }}
 
         steps:
-          - name: Checkout repo
+          - name: Check out packaging recipe
             uses: actions/checkout@v4
             with:
-              ref: master
-              fetch-depth: 0
-            
-          - name: Build and publish
-            uses: openalea/action-build-publish-anaconda@v0.1.5
+              ref: ${{ github.workflow_sha }}
+              path: packaging
+              persist-credentials: false
+
+          - name: Check out source
+            uses: actions/checkout@v4
             with:
-              conda: conda-recipe/AimIO
-              mamba: false
-              python: ${{ matrix.python-minor-version }}
-              numpy: '22'
-              channels: Numerics88, conda-forge, defaults
-              publish: ${{ github.event_name == 'release' }}
-              token: ${{ github.event_name == 'release' && secrets.ANACONDA_TOKEN || '' }}
-              label: ${{ github.event_name == 'release' && 'main' || '' }}
+              ref: ${{ github.event_name == 'release' && github.ref || inputs.source_ref || github.sha }}
+              path: build-source
+              fetch-depth: 0
+              persist-credentials: false
+
+          - name: Set up Conda
+            uses: conda-incubator/setup-miniconda@v3
+            with:
+              miniforge-version: latest
+              activate-environment: ""
+              auto-activate: true
+              channels: Numerics88, conda-forge
+              channel-priority: strict
+              conda-solver: libmamba
+              conda-remove-defaults: "true"
+
+          - name: Install and verify build tools
+            run: |
+              conda install --name base --yes conda-build anaconda-client
+              conda info
+              conda build --help
+              anaconda upload --help
+
+          - name: Stage packaging recipe
+            run: |
+              # The recipe's relative source path points to the selected checkout.
+              rm -rf build-source/conda-recipe/AimIO
+              mkdir -p build-source/conda-recipe
+              cp -R packaging/conda-recipe/AimIO build-source/conda-recipe/
+
+          - name: Build and test package on Windows
+            if: runner.os == 'Windows'
+            shell: pwsh
+            run: |
+              $gitDirectory = Split-Path -Parent (Get-Command git.exe -CommandType Application).Source
+              $condaRoot = $env:CONDA
+              # Keep native paths for SDK discovery and leave room for MSVC activation.
+              $env:Path = @(
+                $condaRoot
+                "$condaRoot\Scripts"
+                "$condaRoot\Library\bin"
+                "$condaRoot\condabin"
+                "$env:SystemRoot\System32"
+                $env:SystemRoot
+                $gitDirectory
+              ) -join ';'
+              $buildArgs = @(
+                'build', 'build-source\conda-recipe\AimIO'
+                '--croot', (Join-Path $env:RUNNER_TEMP 'cb')
+                '--no-anaconda-upload'
+                '--output-folder', (Join-Path $env:RUNNER_TEMP 'conda-output')
+              )
+              & "$condaRoot\Scripts\conda.exe" @buildArgs
+              exit $LASTEXITCODE
+
+          - name: Build and test package
+            if: runner.os != 'Windows'
+            run: |
+              conda build build-source/conda-recipe/AimIO \
+                --no-anaconda-upload \
+                --output-folder "$RUNNER_TEMP/conda-output"
+
+          - name: Upload release package
+            if: github.event_name == 'release'
+            working-directory: ${{ runner.temp }}
+            env:
+              ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_TOKEN }}
+            run: |
+              if [[ -z "$ANACONDA_API_TOKEN" ]]; then
+                echo "Set the ANACONDA_TOKEN secret to an Anaconda.org token with api:read and api:write access."
+                exit 1
+              fi
+              shopt -s nullglob
+              packages=(conda-output/*/*.conda conda-output/*/*.tar.bz2)
+              if [[ ${#packages[@]} -eq 0 ]]; then
+                echo "No Conda packages were produced."
+                exit 1
+              fi
+              anaconda upload --user Numerics88 --skip-existing --no-progress --label main "${packages[@]}"
